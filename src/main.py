@@ -10,10 +10,7 @@ load_dotenv()
 # Get the project root directory from the environment variable
 project_root = Path(os.getenv('PROJECT_ROOT'))
 
-import os
-import multiprocessing
 import numpy as np
-from datasets import load_dataset
 import matplotlib
 from optuna.integration import TFKerasPruningCallback
 import optuna
@@ -24,8 +21,7 @@ os.environ['TF_FORCE_GPU_ALLOW_GROWTH'] = 'true'
 os.environ['TF_GPU_THREAD_MODE'] = 'gpu_private'
 
 import tensorflow as tf
-
-num_cores = multiprocessing.cpu_count()
+tf.config.optimizer.set_jit(True)
 
 # Configuring TensorFlow session to use all available cores
 gpus = tf.config.list_physical_devices('GPU')
@@ -60,7 +56,17 @@ from src.training.callbacks import BestValueTracker
 from src.data.dataset import get_dataset_dict
 
 
+def cleanup_tf_memory():
+    """Best-effort cleanup to release TensorFlow/Keras memory between trials."""
+    K.clear_session()
+    gc.collect()
+
+
 def objective(trial):
+    model = None
+    train_ds = None
+    val_ds = None
+
     batch_size = trial.suggest_int('batch', 32, 64)
     loss_type = trial.suggest_categorical('loss_type', ['focal_loss', 'categorical_crossentropy'])
     alpha_phase1 = trial.suggest_float('alpha_phase1', 0.2, 0.8) if loss_type == 'focal_loss' else None
@@ -81,50 +87,53 @@ def objective(trial):
 
     print(f"Trial parameters: {trial.params}")
 
-    model, num_layers_unfreeze = build_model(trial, base_model_architecture, pre_trained_weights, attention_mechanism,
-                                             dataset, image_size)
+    try:
+        model, num_layers_unfreeze = build_model(
+            trial, base_model_architecture, pre_trained_weights, attention_mechanism, dataset, image_size
+        )
 
-    train_ds, val_ds = create_tf_datasets(dataset, image_size=image_size, batch_size=batch_size)
+        train_ds, val_ds = create_tf_datasets(dataset, image_size=image_size, batch_size=batch_size)
 
-    opt = AdamW(weight_decay=weight_decay_phase1, learning_rate=learning_rate_phase1, amsgrad=use_amsgrad, clipnorm=1.0)
-    if loss_type == 'focal_loss':
-        loss_fn = CategoricalFocalCrossentropy(alpha=alpha_phase1, gamma=gamma_phase1)
-        class_weights = None
-    else:
-        loss_fn = 'categorical_crossentropy'
-        if use_class_weights:
-            train_labels = [item['dx'] for item in dataset['train']]
-            weights = compute_class_weight(class_weight='balanced', classes=np.unique(train_labels), y=train_labels)
-            class_weights = dict(enumerate(weights))
+        opt = AdamW(
+            weight_decay=weight_decay_phase1, learning_rate=learning_rate_phase1, amsgrad=use_amsgrad, clipnorm=1.0
+        )
+        if loss_type == 'focal_loss':
+            loss_fn = CategoricalFocalCrossentropy(alpha=alpha_phase1, gamma=gamma_phase1)
+            class_weights = None
         else:
+            loss_fn = 'categorical_crossentropy'
+            if use_class_weights:
+                train_labels = [item['dx'] for item in dataset['train']]
+                weights = compute_class_weight(class_weight='balanced', classes=np.unique(train_labels), y=train_labels)
+                class_weights = dict(enumerate(weights))
+            else:
+                class_weights = None
+
+        model.compile(optimizer=opt, loss=loss_fn, metrics=['accuracy'], steps_per_execution=16)
+
+        model.fit(train_ds
+                  , validation_data=val_ds
+                  , epochs=3
+                  , class_weight=class_weights
+                  , callbacks=[tf.keras.callbacks.EarlyStopping(monitor='val_loss', patience=5, restore_best_weights=True),
+                               tf.keras.callbacks.ReduceLROnPlateau(monitor='val_loss', factor=0.1, patience=3, cooldown=2)
+                               ]
+                  )
+
+        opt = AdamW(
+            weight_decay=weight_decay_phase2, learning_rate=learning_rate_phase2, amsgrad=use_amsgrad, clipnorm=1.0
+        )
+        if loss_type == 'focal_loss':
+            loss_fn = CategoricalFocalCrossentropy(alpha=alpha_phase2, gamma=gamma_phase2)
             class_weights = None
 
-    model.compile(optimizer=opt, loss=loss_fn, metrics=['accuracy'])
+        model.compile(optimizer=opt, loss=loss_fn, metrics=['accuracy'], steps_per_execution=16)
 
-    model.fit(train_ds
-              , validation_data=val_ds
-              , epochs=3
-              , class_weight=class_weights
-              , callbacks=[tf.keras.callbacks.EarlyStopping(monitor='val_loss', patience=5, restore_best_weights=True),
-                           tf.keras.callbacks.ReduceLROnPlateau(monitor='val_loss', factor=0.1, patience=3, cooldown=2)
-                           ]
-              , workers=num_cores
-              , use_multiprocessing=True
-              )
+        for layer in model.layers[-num_layers_unfreeze:]:
+            layer.trainable = True
 
-    opt = AdamW(weight_decay=weight_decay_phase2, learning_rate=learning_rate_phase2, amsgrad=use_amsgrad, clipnorm=1.0)
-    if loss_type == 'focal_loss':
-        loss_fn = CategoricalFocalCrossentropy(alpha=alpha_phase2, gamma=gamma_phase2)
-        class_weights = None
+        best_value_tracker = BestValueTracker()
 
-    model.compile(optimizer=opt, loss=loss_fn, metrics=['accuracy'])
-
-    for layer in model.layers[-num_layers_unfreeze:]:
-        layer.trainable = True
-
-    best_value_tracker = BestValueTracker()
-
-    try:
         model.fit(train_ds
                   , validation_data=val_ds
                   , epochs=100
@@ -136,8 +145,6 @@ def objective(trial):
                                                                     cooldown=2),
                                best_value_tracker
             ]
-                  , workers=num_cores
-                  , use_multiprocessing=True
                   )
     except optuna.exceptions.TrialPruned as e:
         best_accuracy = best_value_tracker.best_value
@@ -148,18 +155,22 @@ def objective(trial):
             raise e
         else:
             return best_accuracy
-    # Evaluate
-    accuracy = model.evaluate(val_ds, return_dict=True)['accuracy']
-    print(f"accuracy: {accuracy}")
-
-    return accuracy
+    else:
+        # Evaluate
+        accuracy = model.evaluate(val_ds, return_dict=True)['accuracy']
+        print(f"accuracy: {accuracy}")
+        return accuracy
+    finally:
+        del model
+        del train_ds
+        del val_ds
+        cleanup_tf_memory()
 
 
 def main():
     # optuna callbacks to free up keras backend memory
     def clear_session_callback(study, trial):
-        K.clear_session()
-        gc.collect()
+        cleanup_tf_memory()
 
     study_name = 'skin_lesion_classification_with_HAM10000_dataset'
     storage_name = f"sqlite:///../experiments/{study_name}.db"
