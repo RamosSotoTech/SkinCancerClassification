@@ -1,79 +1,128 @@
 # Skin Lesion Classification with Hyperparameter Optimization
 
-This project focuses on the classification of skin lesions using deep learning techniques with TensorFlow. It incorporates various state-of-the-art architectures and techniques, including attention mechanisms, data augmentation, and hyperparameter optimization using Optuna.
+A master’s capstone project focused on multi-class skin lesion classification using TensorFlow and Optuna.
 
-## Project Structure
+This repository contains:
+- a data pipeline for loading and transforming dermoscopic images,
+- model architecture and training utilities,
+- hyperparameter optimization experiments,
+- reporting scripts for comparative and optimization analysis.
 
-The project is organized into the following directories:
+---
 
-- `src/`: Contains the source code for the project.
-  - `data/`: Contains scripts for data loading and preprocessing.
-  - `models/`: Contains scripts for model architecture and training.
-  - `reporting/`: Contains scripts for generating reports and visualizations.
-  - `training/`: Contains utility scripts for training and callbacks.
-- `experiments/`: Contains Optuna study databases for hyperparameter optimization.
-- `reports/`: Contains generated reports and visualizations.
-- `models/`: Contains saved models and their hyperparameters.
+## Project Status
+
+This is a **research/experimentation project** rather than a production package.
+
+Some artifacts (especially notebooks) are exploratory and may not exactly match the current training scripts. The core training and reporting modules are in `src/`.
+
+---
+
+## Repository Structure
+
+```text
+.
+├── main.py                  # Entry script (CLI)
+├── src/
+│   ├── main.py              # Optuna trial orchestration script
+│   ├── data/                # Dataset loading and preprocessing
+│   ├── models/              # Model architectures, training, evaluation
+│   ├── training/            # Callbacks and training helpers
+│   └── reporting/           # Report generation and analysis scripts
+├── Datasets/                # Dataset helper scripts
+├── experiments/             # Optuna study databases (generated locally)
+├── reports/                 # Generated reports/plots (generated locally)
+└── notebooks/               # Research notebooks
+```
+
+---
 
 ## Prerequisites
 
-- Python 3.x
+- Python 3.10+ recommended
 - TensorFlow 2.x
 - Optuna
-- Pandas, NumPy, Matplotlib, scikit-learn
-- Datasets library (Hugging Face)
+- NumPy, Pandas, Matplotlib, scikit-learn
+- Hugging Face `datasets`
+
+Install dependencies:
+
+```bash
+pip install -r requirements.txt
+```
+
+---
 
 ## Setup
 
 1. Clone the repository:
+
+```bash
 git clone https://github.com/RamosSotoTech/SkinCancerClassification.git
+cd SkinCancerClassification
+```
 
-2. Install the required Python packages:
-pip install -r requirements.txt
+2. Create and configure `.env` in the project root:
 
-3. Set up the environment variables:
-- Create a `.env` file in the project root directory.
-- Add the following line to the `.env` file:
-  ```
-  PROJECT_ROOT=.
-  ```
+```env
+PROJECT_ROOT=.
+```
 
-4. Download the HAM10000 dataset and place it in the `data/` directory.
+3. Prepare dataset access:
+   - Default configuration expects the `marmal88/skin_cancer` dataset from Hugging Face.
+   - You can also adapt the scripts for HAM10000 or other compatible datasets.
 
-## Usage
+---
 
-1. Preprocess the dataset by running the following command:
-python src/data/dataset.py
+## Quick Start
 
-2. Run the main script to start the training and hyperparameter optimization process:
-python main.py --study-name <study_name> --database-config <database_config> --output-dir <output_directory>
+Run the top-level training flow:
 
-- `<study_name>`: Name of the Optuna study (e.g., "skin_lesion_classification_study").
-- `<database_config>`: Path to the Optuna study database (e.g., "experiments/study.db").
-- `<output_directory>`: Directory to save the trained models and generated reports (e.g., "output/").
+```bash
+python main.py \
+  --study-name skin_lesion_classification_with_HAM10000_dataset \
+  --database-config sqlite:///experiments/skin_lesion_classification_with_HAM10000_dataset.db \
+  --output-dir output
+```
 
-3. The script will perform hyperparameter tuning using Optuna and train models based on the specified configurations. The training process includes custom callbacks to monitor validation accuracy and adjust learning rates.
+Key CLI options:
+- `--dataset-path` (default: `marmal88/skin_cancer`)
+- `--image-size` (default: `256`)
+- `--batch-size` (default: `32`)
+- `--study-name`
+- `--database-config`
+- `--output-dir`
 
-4. After the training is complete, the script will generate reports and visualizations in the `reports/` directory.
+---
 
-## Jupyter Notebook
+## Outputs
 
-An outdated Jupyter notebook is provided with the project. Please note that the notebook may not be fully aligned with the current scripts and may require updates to work correctly.
-To convert the notebook to a Word document, run the following command:
+During and after training, artifacts are produced in:
+- `models/` for trained model files,
+- `experiments/` for Optuna study databases,
+- `reports/` for generated analysis and visualizations,
+- `output/` (or your selected output directory) for run-specific files.
 
-## Results
+---
 
-The trained models and their hyperparameters will be saved in the `models/` directory. The generated reports and visualizations will be available in the `reports/` directory.
+## Notes and Limitations
 
-## Limitations
+- The project currently assumes a skin-lesion dataset schema compatible with the existing preprocessing/training pipeline.
+- GPU configuration is tuned for experimentation and may require changes depending on your environment.
+- Notebook files in `notebooks/` are useful references but may need updates before reuse.
 
-- The project assumes the use of the HAM10000 dataset. If you want to use a different dataset, you may need to modify the data loading and preprocessing scripts accordingly.
-- The Jupyter notebook provided is outdated and may not be fully aligned with the current scripts. It may require updates to work correctly.
+---
 
-## Contributing
+## Suggested Next Cleanup Steps
 
-Contributions to improve the project are welcome. Please adhere to the project's coding standards and submit pull requests for any enhancements.
+If you want to keep polishing this repo, good next steps are:
+- add an `examples/` folder with one reproducible minimal run,
+- freeze and document exact package versions used in the capstone,
+- add unit tests for dataset transforms and reporting utilities,
+- add experiment tracking metadata (e.g., seed, commit hash, dataset revision).
+
+---
 
 ## License
 
-Distributed under the MIT License. See `LICENSE` for more information.
+Distributed under the MIT License. See `LICENSE` for details.
